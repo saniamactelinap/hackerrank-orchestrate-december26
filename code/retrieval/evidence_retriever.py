@@ -101,6 +101,48 @@ class EvidenceRetriever:
         )
         return self._row_to_delivery(r) if r is not None else None
 
+    def get_deliveries_by_ids(
+        self, delivery_ids: Iterable[str], as_of: date
+    ) -> dict[str, DeliveryRecord]:
+        dids = list(dict.fromkeys(delivery_ids))
+        if not dids:
+            return {}
+        placeholders = ",".join("?" for _ in dids)
+        rows = self._delivery_db.fetch_all(
+            f"SELECT * FROM delivery_report WHERE delivery_id IN ({placeholders}) "
+            f"AND delivery_date <= ? ORDER BY delivery_id",
+            (*dids, as_of.isoformat()),
+        )
+        return {r["delivery_id"]: self._row_to_delivery(r) for r in rows}
+
+    def get_scopes_by_ids(self, scope_ids: Iterable[str]) -> dict[str, CaseScope]:
+        sids = list(dict.fromkeys(scope_ids))
+        if not sids:
+            return {}
+        placeholders = ",".join("?" for _ in sids)
+        rows = self._scopes_db.fetch_all(
+            f"SELECT * FROM case_scopes WHERE scope_id IN ({placeholders})",
+            sids,
+        )
+        return {
+            r["scope_id"]: CaseScope(
+                scope_id=r["scope_id"],
+                case_id=r["case_id"],
+                country=r["country"],
+                region=r["region"],
+                audience=r["audience"],
+                platform=r["platform"],
+                channel=r["channel"],
+                device=r["device"],
+                os=r["os"],
+                language=r["language"],
+                age_band=r["age_band"],
+                eligible=bool(r["eligible"]) if r["eligible"] is not None else None,
+                max_spend_usd=_d(r["max_spend_usd"]),
+            )
+            for r in rows
+        }
+
     def get_peer_deliveries_for_campaign(
         self, campaign_id: str, as_of: date
     ) -> list[DeliveryRecord]:
@@ -325,14 +367,16 @@ class EvidenceRetriever:
                     if did not in all_delivery_ids:
                         all_delivery_ids.append(did)
 
+        all_deliveries_map = self.get_deliveries_by_ids(all_delivery_ids, req.as_of)
+        extra_scope_ids = [d.scope_id for d in all_deliveries_map.values()]
+        scopes_by_id = self.get_scopes_by_ids(scope_ids + extra_scope_ids)
+
         latest_outcomes, funnel_snaps = self.get_latest_outcome_reports(all_delivery_ids, req.as_of)
         latest_secondaries = self.get_latest_secondary_reports(all_delivery_ids, req.as_of)
         active_limits, limit_history = self.get_active_ad_limits(scope_ids, req.as_of)
         video_segments = self.get_video_segments(all_delivery_ids, req.as_of)
 
-        all_ad_ids = {d.ad_id for d in deliveries}
-        all_ad_ids.update(d.ad_id for d in referenced_deliveries.values())
-        all_ad_ids.update(d.ad_id for d in peer_deliveries)
+        all_ad_ids = {d.ad_id for d in all_deliveries_map.values()}
         all_ad_ids.update(aid for (_, aid) in active_limits.keys())
         ads = self.get_ads_by_ids(all_ad_ids)
 
@@ -355,6 +399,8 @@ class EvidenceRetriever:
             video_segments_by_delivery=video_segments,
             referenced_peer_deliveries=referenced_deliveries,
             campaign_peer_deliveries=tuple(peer_deliveries),
+            all_deliveries_by_id=all_deliveries_map,
+            scopes_by_id=scopes_by_id,
         )
 
     @staticmethod

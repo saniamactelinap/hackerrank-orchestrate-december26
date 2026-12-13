@@ -346,6 +346,8 @@ class CaseEvidenceBundle:
     video_segments_by_delivery: dict[str, tuple[VideoSegmentMetric, ...]]
     referenced_peer_deliveries: dict[str, DeliveryRecord]
     campaign_peer_deliveries: tuple[DeliveryRecord, ...]
+    all_deliveries_by_id: dict[str, DeliveryRecord] = field(default_factory=dict)
+    scopes_by_id: dict[str, CaseScope] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
