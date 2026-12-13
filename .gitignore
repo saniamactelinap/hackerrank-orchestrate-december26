@@ -1,0 +1,38 @@
+# Secrets and local environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+
+# Python virtual environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Challenge transcripts, traces, and generated submission artifacts (keep out of Git)
+/log.txt
+/output.csv
+/code.zip
+/agent-trace/
+/agent-trace.zip
+/chat_transcript.zip
+/submission-stage/
+/code/traces/
+*.log
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
