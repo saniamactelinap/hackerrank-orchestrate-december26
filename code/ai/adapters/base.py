@@ -24,6 +24,8 @@ from code.creative.models import InspectionStatus, TimestampEvidence, VisualInsp
 
 T = TypeVar("T")
 
+MAX_ALLOWED_RETRIES = 5
+
 
 class AdapterAuthenticationError(RuntimeError):
     """Non-retryable authentication/authorization failure (401/403)."""
@@ -105,6 +107,7 @@ def execute_with_retry(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[T, int]:
     """Run fn with bounded exponential backoff on AdapterTransientError. Returns (result, attempts)."""
+    effective_max = min(max(0, max_retries), MAX_ALLOWED_RETRIES)
     attempts = 0
     while True:
         attempts += 1
@@ -115,7 +118,7 @@ def execute_with_retry(
         except AdapterPermanentError:
             raise
         except AdapterTransientError:
-            if attempts > max_retries:
+            if attempts > effective_max:
                 raise
             delay = base_delay_seconds * (2 ** (attempts - 1)) + random.uniform(0.0, 0.1 * base_delay_seconds)
             sleep_fn(delay)
@@ -230,6 +233,8 @@ def build_failed_visual_response(
     error_message: str,
     *,
     latency_ms: int = 0,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
 ) -> VisualInspectionResponse:
     """Build an explicit FAILED / ERROR VisualInspectionResponse without fabricating compliance."""
     rec = VisualInspectionRecord(
@@ -249,8 +254,8 @@ def build_failed_visual_response(
         usage=build_usage(
             config,
             ExecutionStatus.ERROR,
-            input_tokens=None,
-            output_tokens=None,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             latency_ms=latency_ms,
         ),
         is_mock=False,

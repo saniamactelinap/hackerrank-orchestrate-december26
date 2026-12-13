@@ -22,20 +22,32 @@ from .models import (
     VisualInspectionResponse,
     validate_structured_payload,
 )
+from .safety import (
+    GuardedLLMProvider,
+    GuardedVLMProvider,
+    LiveExecutionDisabledError,
+    ProviderUsageGuard,
+    UsageLimitExceededError,
+)
 
 __all__ = [
     "AIConfigError",
     "AIProviderConfig",
     "ExecutionStatus",
+    "GuardedLLMProvider",
+    "GuardedVLMProvider",
     "ImageInput",
     "InvalidProviderConfigError",
     "LLMReasoningProvider",
+    "LiveExecutionDisabledError",
     "MissingCredentialsError",
     "MockLLMProvider",
     "MockVLMProvider",
     "ProviderKind",
+    "ProviderUsageGuard",
     "TextReasoningRequest",
     "TextReasoningResponse",
+    "UsageLimitExceededError",
     "UsageMetadata",
     "VLMInspectionProvider",
     "VLMVisualInspectorAdapter",

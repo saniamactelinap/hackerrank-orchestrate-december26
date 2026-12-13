@@ -223,7 +223,12 @@ class CampaignOrchestrator:
             rationale=rationale,
         )
 
-        if reasoning.status == ExecutionStatus.MOCK_RESULT:
+        if (
+            self.llm_provider.provider_name == "deterministic_offline"
+            and reasoning.status == ExecutionStatus.SUCCESS
+        ):
+            exec_mode = "deterministic_offline"
+        elif reasoning.status == ExecutionStatus.MOCK_RESULT:
             exec_mode = "mock_test"
         elif reasoning.status == ExecutionStatus.SUCCESS:
             exec_mode = "real_ai"

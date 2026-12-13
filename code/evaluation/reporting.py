@@ -93,7 +93,8 @@ def render_evaluation_markdown(
             "",
             "## 5. Known Limitations",
             "",
-            "- Offline `mock` runs validate deterministic retrieval, constraints, optimizer parity, trace logging, and non-fabrication invariants, but leave `creative_recommendations`, `comparisons`, `evidence_refs`, and `rationale` as mock stubs until a real LLM/VLM provider is selected.",
+            "- In `deterministic_offline` mode (zero API cost), allocations, metrics, A/B comparison analyses (including confounding caveats), test feasibility math, `source_id` citations, and grounded rationales are produced deterministically, while visual creative assets remain `UNINSPECTED` (`creative_recommendations_json: []`) with no fabricated VLM claims.",
+            "- In `mock_test` mode, `creative_recommendations`, `comparisons`, `evidence_refs`, and `rationale` are offline mock stubs.",
             "- Without a live LLM judge key, qualitative `explanation_quality` remains `null` rather than emitting synthetic scores.",
             "",
             "## 6. Per-Case Verdicts",
@@ -122,7 +123,11 @@ def render_usage_report_markdown(
     """Render evaluation/usage_report.md preserving unknown costs as Unknown (never 0)."""
     total_reqs = len(results)
     mode_counts = collections.Counter(r.execution_mode for r in results)
-    ok_reqs = sum(1 for r in results if r.execution_mode in ("real_ai", "mock_test", "cached_real", "csv_reference"))
+    ok_reqs = sum(
+        1
+        for r in results
+        if r.execution_mode in ("real_ai", "mock_test", "deterministic_offline", "cached_real", "csv_reference")
+    )
     fail_reqs = sum(1 for r in results if r.execution_mode in ("failed", "unavailable"))
 
     by_model: dict[tuple[str, str], dict] = {}
@@ -243,7 +248,12 @@ def render_usage_report_markdown(
 
     for (prov, mod), info in sorted(by_model.items()):
         c_str = f"${info['cost']}" if info["cost_known"] > 0 else "Unknown"
-        m_str = "mock" if info["is_mock"] else "real"
+        if info["is_mock"]:
+            m_str = "mock"
+        elif prov == "deterministic_offline":
+            m_str = "deterministic_offline"
+        else:
+            m_str = "real"
         lines.append(
             f"| `{prov}` | `{mod}` | `{m_str}` | {info['calls']} | {info['in_tok']} | {info['out_tok']} | {c_str} |"
         )

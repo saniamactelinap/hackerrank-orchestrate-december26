@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -18,6 +19,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from code.agent import (  # noqa: E402
     CampaignOrchestrator,
+    DeterministicOfflineProvider,
     TraceLogger,
     summarize_trace_file,
     validate_decision_grounding,
@@ -25,6 +27,9 @@ from code.agent import (  # noqa: E402
 from code.agent.prompts import collect_valid_source_ids  # noqa: E402
 from code.ai import (  # noqa: E402
     AIConfigError,
+    LiveExecutionDisabledError,
+    ProviderUsageGuard,
+    UsageLimitExceededError,
     create_llm_provider,
     create_vlm_provider,
     load_ai_config_from_env,
@@ -55,8 +60,19 @@ def _resolve_configs(provider_override: str | None, model_override: str | None, 
     if model_override:
         env["LLM_MODEL"] = model_override
         env["VLM_MODEL"] = model_override
-    llm_cfg = load_ai_config_from_env(role="llm", environ=env, require_credentials=require_creds)
-    vlm_cfg = load_ai_config_from_env(role="vlm", environ=env, require_credentials=require_creds)
+    fallback_mock = provider_override is None
+    llm_cfg = load_ai_config_from_env(
+        role="llm",
+        environ=env,
+        require_credentials=require_creds,
+        fallback_to_mock_when_live_disabled=fallback_mock,
+    )
+    vlm_cfg = load_ai_config_from_env(
+        role="vlm",
+        environ=env,
+        require_credentials=require_creds,
+        fallback_to_mock_when_live_disabled=fallback_mock,
+    )
     return llm_cfg, vlm_cfg
 
 
@@ -69,6 +85,8 @@ def _cmd_config(args: argparse.Namespace) -> int:
             "api_key_env_var": llm_cfg.api_key_env_var,
             "has_credentials": llm_cfg.has_credentials,
             "is_mock": llm_cfg.provider.value == "mock",
+            "allow_live_calls": llm_cfg.allow_live_calls,
+            "max_live_requests": llm_cfg.max_live_requests,
         },
         "vlm": {
             "provider": vlm_cfg.provider.value,
@@ -76,6 +94,8 @@ def _cmd_config(args: argparse.Namespace) -> int:
             "api_key_env_var": vlm_cfg.api_key_env_var,
             "has_credentials": vlm_cfg.has_credentials,
             "is_mock": vlm_cfg.provider.value == "mock",
+            "allow_live_calls": vlm_cfg.allow_live_calls,
+            "max_live_requests": vlm_cfg.max_live_requests,
         },
         "note": "Running inside Antigravity does not grant external provider API credits.",
     }
@@ -93,17 +113,45 @@ def _load_requests_by_source(use_sample: bool):
     return settings, load_marketing_requests(csv_path)
 
 
+OUTPUT_CSV_COLUMNS: tuple[str, ...] = (
+    "case_id",
+    "allocations_json",
+    "unallocated_budget_usd",
+    "decision_metrics_json",
+    "creative_recommendations_json",
+    "comparisons_json",
+    "evidence_refs_json",
+    "rationale",
+)
+
+
 def _build_orchestrator(args: argparse.Namespace) -> tuple[CampaignOrchestrator, Path]:
     settings = get_settings()
-    llm_cfg, vlm_cfg = _resolve_configs(args.provider, args.model, require_creds=True)
-    llm = create_llm_provider(llm_cfg)
-    vlm = create_vlm_provider(vlm_cfg)
+    prov_arg = getattr(args, "provider", None)
+    if prov_arg == "deterministic":
+        _, vlm_cfg = _resolve_configs(None, getattr(args, "model", None), require_creds=True)
+        guard = ProviderUsageGuard(
+            allow_live_calls=False,
+            max_live_requests=0,
+        )
+        llm = DeterministicOfflineProvider()
+        vlm = create_vlm_provider(vlm_cfg, guard=guard)
+        trace_tag = "deterministic_offline"
+    else:
+        llm_cfg, vlm_cfg = _resolve_configs(prov_arg, getattr(args, "model", None), require_creds=True)
+        guard = ProviderUsageGuard(
+            allow_live_calls=llm_cfg.allow_live_calls and vlm_cfg.allow_live_calls,
+            max_live_requests=llm_cfg.max_live_requests,
+        )
+        llm = create_llm_provider(llm_cfg, guard=guard)
+        vlm = create_vlm_provider(vlm_cfg, guard=guard)
+        trace_tag = llm_cfg.provider.value
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     trace_path = (
         Path(args.trace_file)
         if getattr(args, "trace_file", None)
-        else settings.code_dir / "traces" / f"run_{llm_cfg.provider.value}_{stamp}.jsonl"
+        else settings.code_dir / "traces" / f"run_{trace_tag}_{stamp}.jsonl"
     )
     cache_path = (
         Path(args.cache_file)
@@ -145,7 +193,7 @@ def _cmd_run_case(args: argparse.Namespace) -> int:
         "csv_row": res.to_csv_row(),
     }
     print(json.dumps(out, indent=2))
-    return 0 if res.execution_mode in ("mock_test", "real_ai", "cached_real") else 1
+    return 0 if res.execution_mode in ("mock_test", "deterministic_offline", "real_ai", "cached_real") else 1
 
 
 def _cmd_run_batch(args: argparse.Namespace) -> int:
@@ -183,7 +231,11 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
 def _cmd_inspect_media(args: argparse.Namespace) -> int:
     settings = get_settings()
     _, vlm_cfg = _resolve_configs(args.provider, args.model, require_creds=True)
-    vlm = create_vlm_provider(vlm_cfg)
+    guard = ProviderUsageGuard(
+        allow_live_calls=vlm_cfg.allow_live_calls,
+        max_live_requests=vlm_cfg.max_live_requests,
+    )
+    vlm = create_vlm_provider(vlm_cfg, guard=guard)
     manifest = build_creative_manifest(settings.paths)
     cache_path = (
         Path(args.cache_file)
@@ -297,6 +349,53 @@ def _cmd_validate_decision(args: argparse.Namespace) -> int:
     return 0 if not errs else 1
 
 
+def _cmd_generate_output(args: argparse.Namespace) -> int:
+    settings, reqs = _load_requests_by_source(args.sample)
+    if args.provider is None:
+        args.provider = "deterministic"
+
+    orch, trace_path = _build_orchestrator(args)
+    out_path = Path(args.out) if args.out else (settings.repo_root / "output.csv")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    results = [orch.run_case(r) for r in reqs]
+    rows = [res.to_csv_row() for res in results]
+
+    with out_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(OUTPUT_CSV_COLUMNS), lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+    # Immediate structural integrity check on generated CSV
+    seen_ids: list[str] = []
+    invalid_json_cells = 0
+    for row in rows:
+        seen_ids.append(row["case_id"])
+        for col in (
+            "allocations_json",
+            "decision_metrics_json",
+            "creative_recommendations_json",
+            "comparisons_json",
+            "evidence_refs_json",
+        ):
+            try:
+                parsed = json.loads(row[col])
+                if not isinstance(parsed, list):
+                    invalid_json_cells += 1
+            except Exception:
+                invalid_json_cells += 1
+
+    summary = summarize_trace_file(trace_path)
+    summary["output_csv"] = str(out_path)
+    summary["rows_written"] = len(rows)
+    summary["unique_case_ids"] = len(set(seen_ids))
+    summary["invalid_json_cells"] = invalid_json_cells
+    summary["validation_failures"] = sum(1 for r in results if not r.validation_passed)
+    print(json.dumps(summary, indent=2))
+    return 0 if (summary["validation_failures"] == 0 and invalid_json_cells == 0) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="HackerRank Orchestrate Dec 2026 Campaign Agent CLI (no output.csv generation by default)."
@@ -311,7 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc = sub.add_parser("run-case", help="Run the agent pipeline on a single case.")
     p_rc.add_argument("--case-id", required=True)
     p_rc.add_argument("--sample", action="store_true", help="Read from sample_marketing_requests.csv")
-    p_rc.add_argument("--provider", choices=["mock", "gemini", "openai", "anthropic"], default=None)
+    p_rc.add_argument("--provider", choices=["deterministic", "mock", "gemini", "openai", "anthropic"], default=None)
     p_rc.add_argument("--model", default=None)
     p_rc.add_argument("--trace-file", default=None)
     p_rc.add_argument("--cache-file", default=None)
@@ -322,12 +421,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_rb.add_argument("--sample", action="store_true", help="Read from sample_marketing_requests.csv")
     p_rb.add_argument("--case-ids", default=None, help="Comma-separated list of case_ids")
     p_rb.add_argument("--limit", type=int, default=None, help="Max cases to process")
-    p_rb.add_argument("--provider", choices=["mock", "gemini", "openai", "anthropic"], default=None)
+    p_rb.add_argument("--provider", choices=["deterministic", "mock", "gemini", "openai", "anthropic"], default=None)
     p_rb.add_argument("--model", default=None)
     p_rb.add_argument("--trace-file", default=None)
     p_rb.add_argument("--cache-file", default=None)
     p_rb.add_argument("--auto-inspect-media", action="store_true")
     p_rb.set_defaults(func=_cmd_run_batch)
+
+    p_go = sub.add_parser(
+        "generate-output",
+        help="Run the complete campaign pipeline and write submission-formatted output.csv.",
+    )
+    p_go.add_argument("--out", default=None, help="Output CSV path (defaults to repository root output.csv).")
+    p_go.add_argument("--sample", action="store_true", help="Use 37 sample requests instead of 500 scored requests.")
+    p_go.add_argument(
+        "--provider",
+        choices=["deterministic", "mock", "gemini", "openai", "anthropic"],
+        default=None,
+        help="Reasoning provider (defaults to deterministic offline grounded engine).",
+    )
+    p_go.add_argument("--model", default=None)
+    p_go.add_argument("--trace-file", default=None)
+    p_go.add_argument("--cache-file", default=None)
+    p_go.add_argument("--auto-inspect-media", action="store_true")
+    p_go.set_defaults(func=_cmd_generate_output)
 
     p_im = sub.add_parser("inspect-media", help="Inspect creative media assets or summarize manifest.")
     p_im.add_argument("--ad-id", default=None)
@@ -355,7 +472,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except AIConfigError as exc:
+    except (AIConfigError, LiveExecutionDisabledError, UsageLimitExceededError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
 

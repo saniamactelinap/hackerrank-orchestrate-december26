@@ -48,6 +48,52 @@ class AgentTraceRecord:
         d["errors"] = list(self.errors)
         return d
 
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "AgentTraceRecord":
+        return cls(
+            case_id=str(d["case_id"]),
+            request_timestamp=str(d["request_timestamp"]),
+            as_of=str(d["as_of"]),
+            agent_version=str(d["agent_version"]),
+            execution_mode=str(d["execution_mode"]),
+            llm_provider=str(d["llm_provider"]),
+            llm_model=str(d["llm_model"]),
+            vlm_provider=str(d["vlm_provider"]),
+            vlm_model=str(d["vlm_model"]),
+            prompt_version=str(d["prompt_version"]),
+            retrieved_source_ids=tuple(d.get("retrieved_source_ids", ())),
+            optimizer_summary=dict(d.get("optimizer_summary", {})),
+            creative_cache_hits=int(d.get("creative_cache_hits", 0)),
+            creative_cache_misses=int(d.get("creative_cache_misses", 0)),
+            inspected_media=tuple(d.get("inspected_media", ())),
+            inspected_frame_timestamps=dict(d.get("inspected_frame_timestamps", {})),
+            llm_status=str(d.get("llm_status", "")),
+            vlm_statuses=dict(d.get("vlm_statuses", {})),
+            token_usage=dict(d.get("token_usage", {})),
+            estimated_cost_usd=d.get("estimated_cost_usd"),
+            latency_ms=int(d.get("latency_ms", 0)),
+            validation_passed=bool(d.get("validation_passed", False)),
+            validation_errors=tuple(d.get("validation_errors", ())),
+            retries=int(d.get("retries", 0)),
+            errors=tuple(d.get("errors", ())),
+            decision_summary=dict(d.get("decision_summary", {})),
+        )
+
+
+def load_traces_by_case(trace_path: Path) -> dict[str, AgentTraceRecord]:
+    """Load AgentTraceRecord entries keyed by case_id from a JSONL trace file."""
+    if not trace_path.is_file():
+        raise FileNotFoundError(f"Trace file not found: {trace_path}")
+    records: dict[str, AgentTraceRecord] = {}
+    with trace_path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            cleaned = line.strip()
+            if not cleaned:
+                continue
+            rec = AgentTraceRecord.from_dict(json.loads(cleaned))
+            records[rec.case_id] = rec
+    return records
+
 
 class TraceLogger:
     """Thread-safe append-only JSONL writer for scored/development agent traces."""
