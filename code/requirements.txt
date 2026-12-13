@@ -1,0 +1,11 @@
+# Core dependencies (sufficient for deterministic engine, media indexing, and offline mock mode)
+pillow>=11.0.0
+opencv-python>=4.10.0
+numpy>=2.0.0
+jsonschema>=4.20.0
+python-dotenv>=1.0.0
+
+# Optional external AI provider SDKs (install ONLY the provider you select)
+# google-genai>=1.0.0   # For LLM_PROVIDER=gemini / VLM_PROVIDER=gemini
+# openai>=1.50.0        # For LLM_PROVIDER=openai / VLM_PROVIDER=openai
+# anthropic>=0.40.0     # For LLM_PROVIDER=anthropic / VLM_PROVIDER=anthropic

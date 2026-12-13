@@ -118,6 +118,7 @@ class VisualInspectionRecord:
     inspector_model: str = "none"
     inspected_at: str | None = None
     prompt_version: str = "v1"
+    config_fingerprint: str = "default"
     error_message: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,6 +139,7 @@ class VisualInspectionRecord:
             "inspector_model": self.inspector_model,
             "inspected_at": self.inspected_at,
             "prompt_version": self.prompt_version,
+            "config_fingerprint": self.config_fingerprint,
             "error_message": self.error_message,
         }
 
@@ -162,5 +164,6 @@ class VisualInspectionRecord:
             inspector_model=data.get("inspector_model", "unknown"),
             inspected_at=data.get("inspected_at"),
             prompt_version=data.get("prompt_version", "v1"),
+            config_fingerprint=data.get("config_fingerprint", "default"),
             error_message=data.get("error_message"),
         )
